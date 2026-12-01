@@ -1,4 +1,4 @@
-name: Deploy Gym PWA
+name: Deploy Razem PWA
 on:
   push:
     branches: [main]
@@ -15,13 +15,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm install
-      - run: npm test
-      - run: npm run build
+      - run: node --check app.js && node --check config.js && node --check sw.js
       - uses: actions/configure-pages@v5
+      - run: mkdir -p dist && cp index.html style.css app.js config.js icon.svg manifest.webmanifest sw.js .nojekyll dist/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
