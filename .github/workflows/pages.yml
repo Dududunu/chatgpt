@@ -15,9 +15,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: node --check app.js && node --check config.js && node --check sw.js
+      - run: node --check app.js && node --check config.js && node --check sw.js && node --check push.js
       - uses: actions/configure-pages@v5
-      - run: mkdir -p dist && cp index.html style.css app.js config.js icon.svg manifest.webmanifest sw.js .nojekyll dist/
+      - run: mkdir -p dist && cp index.html style.css app.js config.js icon.svg manifest.webmanifest sw.js push.js .nojekyll dist/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
