@@ -12,14 +12,14 @@ let session=null,refreshPromise=null,loginEmail='',members=[],me=null,page='mine
 function notice(s=''){$('message').textContent=s}
 function showAuth(){session=null;me=null;members=[];mineTasks=[];monthTasks=[];loading++;loaded=false;busy=false;editTask=null;page='mine';selectedDay=null;$('planner').hidden=true;$('auth').hidden=false;$('logout').hidden=true;$('headerName').textContent='';$('mineList').replaceChildren();$('familyList').replaceChildren();$('monthGrid').replaceChildren();$('memberList').replaceChildren();$('taskForm').reset();$('recipients').replaceChildren();$('extraDates').replaceChildren();$('formMessage').textContent='';$('accountName').textContent='';$('accountEmail').textContent=''}
 function showPlanner(){$('auth').hidden=true;$('planner').hidden=false;$('logout').hidden=!live;$('demo').hidden=live;switchPage('mine',false)}
-async function request(path,{method='GET',body,token,prefer}={}){if(!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(root)||!String(cfg.publishableKey).startsWith('sb_publishable_'))throw Error('Niepoprawna konfiguracja połączenia.');const headers={apikey:cfg.publishableKey,Accept:'application/json'};if(token)headers.Authorization='Bearer '+token;if(body!==undefined)headers['Content-Type']='application/json';if(prefer)headers.Prefer=prefer;const r=await fetch(root+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});let out=null;const raw=await r.text();if(raw){try{out=JSON.parse(raw)}catch{out=null}}if(!r.ok){const e=new Error('Operacja nie powiodła się ('+r.status+').');e.status=r.status;throw e}return out}
+async function request(path,{method='GET',body,token,prefer}={}){if(!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(root)||!String(cfg.publishableKey).startsWith('sb_publishable_'))throw Error('Niepoprawna konfiguracja połączenia.');const headers={apikey:cfg.publishableKey,Accept:'application/json'};if(token)headers.Authorization='Bearer '+token;if(body!==undefined)headers['Content-Type']='application/json';if(prefer)headers.Prefer=prefer;const r=await fetch(root+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});let out=null;const raw=await r.text();if(raw){try{out=JSON.parse(raw)}catch{out=null}}if(!r.ok){const e=new Error(path==='/functions/v1/razem-login'&&typeof out?.error==='string'?out.error:'Operacja nie powiodła się ('+r.status+').');e.status=r.status;throw e}return out}
 function setSession(s){if(!s?.access_token||!s?.refresh_token)throw Error('Brak prawidłowej sesji.');session={access_token:s.access_token,refresh_token:s.refresh_token,expires:Date.now()+Number(s.expires_in||3600)*1000,user:s.user}}
 async function access(){if(!session)throw Error('Zaloguj się ponownie.');if(session.expires-Date.now()>60000)return session.access_token;if(!refreshPromise){const old=session;refreshPromise=request('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:{refresh_token:old.refresh_token}}).then(s=>{if(session!==old)throw Error('Sesja zakończona.');setSession(s);return session.access_token}).catch(e=>{if(session===old)showAuth();throw e}).finally(()=>refreshPromise=null)}return refreshPromise}
 async function api(path,opts={}){const token=await access();try{return await request('/rest/v1/'+path,{...opts,token})}catch(e){if(e.status===401)showAuth();throw e}}
 
 async function checkMember(){
  const uid=session?.user?.id;if(!uid)throw Error('Brak identyfikatora konta.');
- const rows=await api('family_members?select=user_id,display_name,active&user_id=eq.'+encodeURIComponent(uid)+'&active=eq.true');
+ const rows=await api('family_members?select=user_id,display_name,active,is_admin&user_id=eq.'+encodeURIComponent(uid)+'&active=eq.true');
  if(!rows?.length){showAuth();throw Error('To konto nie ma dostępu do rodziny.')}me=rows[0];return me
 }
 async function roster(){if(!live){me=demoMember;members=[demoMember];return}await checkMember();const rows=await api('family_members?select=user_id,display_name,active&active=eq.true&order=display_name.asc,user_id.asc');members=rows||[]}
@@ -44,7 +44,7 @@ function switchPage(next,fetchData=true){
  window.scrollTo(0,0);if(fetchData)load()
 }
 function renderSettings(){
- $('headerName').textContent=me?.display_name||'';$('accountName').textContent=me?.display_name||'Konto';$('accountEmail').textContent=live?(session?.user?.email||''):'Tryb demonstracyjny';
+ $('headerName').textContent=me?.display_name||'';$('accountName').textContent=me?.display_name||'Konto';$('accountEmail').textContent=live?(me?.is_admin?'Administrator':'Członek rodziny'):'Tryb demonstracyjny';
  const list=members.map(m=>{const row=document.createElement('div');row.className='setting-row';const name=document.createElement('span');name.textContent=m.display_name;row.append(name);if(m.user_id===me?.user_id){const self=document.createElement('small');self.textContent='Ty';row.append(self)}return row});$('memberList').replaceChildren(...list)
 }
 function empty(text){const p=document.createElement('p');p.className='emptymsg';p.textContent=text;return p}

@@ -1,0 +1,26 @@
+'use strict';
+(function(){
+ const e=id=>document.getElementById(id);
+ const feedback=s=>{e('authFeedback').textContent=s};
+ const adminFeedback=s=>{e('adminFeedback').textContent=s};
+ let authBusy=false,adminBusy=false,lastAdmin=null;
+ function mode(join){e('nickForm').hidden=join;e('joinForm').hidden=!join;e('loginMode').setAttribute('aria-pressed',String(!join));e('joinMode').setAttribute('aria-pressed',String(join));e('authTitle').textContent=join?'Dołącz do rodziny':'Zaloguj się';feedback('');notice()}
+ e('loginMode').onclick=()=>{if(!authBusy)mode(false)};e('joinMode').onclick=()=>{if(!authBusy)mode(true)};
+ async function loginRequest(body,authorized=false){return request('/functions/v1/razem-login',{method:'POST',body,token:authorized?await access():undefined})}
+ async function enter(s){setSession(s);await checkMember();e('nickForm').reset();e('joinForm').reset();e('legacyPasswordForm').reset();e('emailForm').reset();e('otpForm').reset();e('otpForm').hidden=true;e('adminLogin').open=false;feedback('');notice();showPlanner();await load()}
+ async function runAuth(form,action){if(authBusy)return;authBusy=true;const btn=form.querySelector('button[type=submit],button:not([type])');btn.disabled=true;feedback('');notice();try{await action()}catch(err){feedback(err.message)}finally{btn.disabled=false;authBusy=false}}
+ e('nickForm').onsubmit=ev=>{ev.preventDefault();runAuth(ev.target,async()=>{const n=e('nickname').value.trim(),password=e('nickPassword').value;await enter(await loginRequest({action:'login',nickname:n,password}))})};
+ e('joinForm').onsubmit=ev=>{ev.preventDefault();runAuth(ev.target,async()=>{const nickname=e('joinNick').value.trim(),password=e('joinPassword').value,code=e('joinCode').value.trim();await loginRequest({action:'join',nickname,password,code});e('joinCode').value='';mode(false);e('nickname').value=nickname;feedback('Konto utworzone. Logowanie…');try{await enter(await loginRequest({action:'login',nickname,password}))}catch{feedback('Konto zostało utworzone. Zaloguj się nickiem i hasłem.')}})};
+ e('legacyPasswordForm').onsubmit=ev=>{ev.preventDefault();runAuth(ev.target,async()=>{const email=e('legacyEmail').value.trim(),password=e('legacyPassword').value;await enter(await request('/auth/v1/token?grant_type=password',{method:'POST',body:{email,password}}))})};
+ function statusText(s){if(s.used)return 'Kod wykorzystany — ustaw nowy.';if(s.locked)return 'Kod zablokowany po błędnych próbach — ustaw nowy.';if(Date.parse(s.expires_at)<=Date.now())return 'Kod wygasł — ustaw nowy.';if(s.reserved)return 'Trwa rejestracja.';return 'Kod aktywny do '+new Intl.DateTimeFormat('pl-PL',{dateStyle:'short',timeStyle:'short'}).format(new Date(s.expires_at))+'.'}
+ async function refreshAdmin(full=false){const uid=me?.user_id;if(!session||!me?.is_admin||page!=='settings')return;try{const p=await loginRequest({action:'invite_status'},true);if(me?.user_id!==uid)return;e('inviteStatus').textContent=statusText(p);if(full){const a=await loginRequest({action:'profile'},true);if(me?.user_id===uid)e('adminNick').value=a.nickname||''}}catch(err){adminFeedback(err.message)}}
+ function sync(){const allowed=Boolean(live&&session&&me?.is_admin);e('adminSettings').hidden=!allowed;if(!allowed){lastAdmin=null;e('newInvite').value='';e('adminNick').value='';e('inviteStatus').textContent='';adminFeedback('');return}if(page==='settings'&&lastAdmin!==me.user_id){lastAdmin=me.user_id;refreshAdmin(true)}else if(page!=='settings')lastAdmin=null}
+ const oldRender=renderSettings;renderSettings=function(){oldRender();sync()};
+ new MutationObserver(sync).observe(e('pageSettings'),{attributes:true,attributeFilter:['hidden']});
+ new MutationObserver(()=>{if(e('planner').hidden){mode(false);e('nickForm').reset();e('joinForm').reset();e('legacyPasswordForm').reset();e('adminLogin').open=false}sync()}).observe(e('planner'),{attributes:true,attributeFilter:['hidden']});
+ e('generateInvite').onclick=()=>{const x=new Uint32Array(1);const limit=Math.floor(4294967296/90000000)*90000000;do{crypto.getRandomValues(x)}while(x[0]>=limit);e('newInvite').value=String(10000000+x[0]%90000000)};
+ async function runAdmin(form,action){if(adminBusy||!me?.is_admin||!session)return;adminBusy=true;const btn=form.querySelector('button[type=submit]');btn.disabled=true;adminFeedback('');try{await action()}catch(err){adminFeedback(err.message)}finally{btn.disabled=false;adminBusy=false}}
+ e('adminNickForm').onsubmit=ev=>{ev.preventDefault();runAdmin(ev.target,async()=>{const p=await loginRequest({action:'set_nick',nickname:e('adminNick').value.trim()},true);e('adminNick').value=p.nickname;adminFeedback('Nick zapisany. Użyj dotychczasowego hasła.')})};
+ e('inviteForm').onsubmit=ev=>{ev.preventDefault();runAdmin(ev.target,async()=>{const code=e('newInvite').value.trim();await loginRequest({action:'rotate',code},true);adminFeedback('Nowy kod zapisany. Przekaż go jednej osobie.');await refreshAdmin()})};
+ setInterval(()=>{if(!document.hidden&&page==='settings'&&!adminBusy)refreshAdmin()},15000);sync();
+})();
