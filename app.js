@@ -8,14 +8,19 @@ function today(){return dateKey(new Date())}
 function monthStart(d){return new Date(d.getFullYear(),d.getMonth(),1,12)}
 function changeMonth(d,n){return new Date(d.getFullYear(),d.getMonth()+n,1,12)}
 function dateValid(s){return /^\d{4}-\d{2}-\d{2}$/.test(s)&&dateKey(parseDate(s))===s}
-let session=null,refreshPromise=null,loginEmail='',members=[],me=null,page='mine',month=monthStart(new Date()),selectedDay=null,mineTasks=[],monthTasks=[],editTask=null,returnPage='mine',busy=false,loading=0,loaded=false,recipientMulti=false,recipientSignature='';
-function notice(s=''){$('message').textContent=s}
-function showAuth(){try{sessionStorage.removeItem('razem-session-v1')}catch{}session=null;me=null;members=[];mineTasks=[];monthTasks=[];loading++;loaded=false;busy=false;editTask=null;page='mine';selectedDay=null;$('planner').hidden=true;$('auth').hidden=false;$('logout').hidden=true;$('headerName').textContent='';$('mineList').replaceChildren();$('familyList').replaceChildren();$('monthGrid').replaceChildren();$('memberList').replaceChildren();$('taskForm').reset();$('recipients').replaceChildren();recipientSignature='';recipientMulti=false;$('extraDates').replaceChildren();$('formMessage').textContent='';$('accountName').textContent='';$('accountEmail').textContent=''}
+let session=null,refreshPromise=null,loginEmail='',members=[],me=null,page='mine',month=monthStart(new Date()),selectedDay=null,mineTasks=[],monthTasks=[],editTask=null,returnPage='mine',busy=false,loading=0,loaded=false,recipientMulti=false,recipientSignature='',sessionEpoch=0,monthLoaded='',mineLoaded=false;
+function notice(s=''){$('message').textContent=s;$('retryLoad').hidden=!s||!session}
+function showAuth(){sessionEpoch++;refreshPromise=null;monthLoaded='';mineLoaded=false;month=monthStart(new Date());try{sessionStorage.removeItem('razem-session-v1')}catch{}session=null;me=null;members=[];mineTasks=[];monthTasks=[];loading++;loaded=false;busy=false;editTask=null;page='mine';selectedDay=null;$('planner').hidden=true;$('auth').hidden=false;$('logout').hidden=true;$('headerName').textContent='';$('mineList').replaceChildren();$('familyList').replaceChildren();$('monthGrid').replaceChildren();$('memberList').replaceChildren();$('taskForm').reset();$('recipients').replaceChildren();recipientSignature='';recipientMulti=false;$('extraDates').replaceChildren();$('formMessage').textContent='';$('accountName').textContent='';$('accountEmail').textContent=''}
 function showPlanner(){$('auth').hidden=true;$('planner').hidden=false;$('logout').hidden=!live;$('demo').hidden=live;switchPage('mine',false)}
-async function request(path,{method='GET',body,token,prefer}={}){if(!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(root)||!String(cfg.publishableKey).startsWith('sb_publishable_'))throw Error('Niepoprawna konfiguracja połączenia.');const headers={apikey:cfg.publishableKey,Accept:'application/json'};if(token)headers.Authorization='Bearer '+token;if(body!==undefined)headers['Content-Type']='application/json';if(prefer)headers.Prefer=prefer;const r=await fetch(root+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer'});let out=null;const raw=await r.text();if(raw){try{out=JSON.parse(raw)}catch{out=null}}if(!r.ok){const e=new Error(path==='/functions/v1/razem-login'&&typeof out?.error==='string'?out.error:'Operacja nie powiodła się ('+r.status+').');e.status=r.status;throw e}return out}
+async function request(path,{method='GET',body,token,prefer}={}){if(!/^https:\/\/[a-z0-9-]+\.supabase\.co$/.test(root)||!String(cfg.publishableKey).startsWith('sb_publishable_'))throw Error('Niepoprawna konfiguracja połączenia.');const headers={apikey:cfg.publishableKey,Accept:'application/json'};if(token)headers.Authorization='Bearer '+token;if(body!==undefined)headers['Content-Type']='application/json';if(prefer)headers.Prefer=prefer;let r;const controller=new AbortController();const timeout=setTimeout(()=>controller.abort(),15000);try{r=await fetch(root+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',credentials:'omit',referrerPolicy:'no-referrer',signal:controller.signal})}catch(err){throw Error(err.name==='AbortError'?'Serwer nie odpowiada. Sprawdź połączenie.':'Brak połączenia z serwerem. Spróbuj ponownie.')}finally{clearTimeout(timeout)}let out=null;const raw=await r.text();if(raw){try{out=JSON.parse(raw)}catch{out=null}}if(!r.ok){const e=new Error(path==='/functions/v1/razem-login'&&typeof out?.error==='string'?out.error:r.status===403?'Brak uprawnień do tej operacji.':r.status===429?'Za dużo prób. Spróbuj później.':'Operacja nie powiodła się ('+r.status+').');e.status=r.status;throw e}return out}
 function setSession(s){if(!s?.access_token||!s?.refresh_token)throw Error('Brak prawidłowej sesji.');session={access_token:s.access_token,refresh_token:s.refresh_token,expires:Date.now()+Number(s.expires_in||3600)*1000,user:s.user};}
-async function access(){if(!session)throw Error('Zaloguj się ponownie.');if(session.expires-Date.now()>60000)return session.access_token;if(!refreshPromise){const old=session;refreshPromise=request('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:{refresh_token:old.refresh_token}}).then(s=>{if(session!==old)throw Error('Sesja zakończona.');setSession(s);return session.access_token}).catch(e=>{if(session===old)showAuth();throw e}).finally(()=>refreshPromise=null)}return refreshPromise}
-async function api(path,opts={}){const token=await access();try{return await request('/rest/v1/'+path,{...opts,token})}catch(e){if(e.status===401)showAuth();throw e}}
+async function access(){
+ if(!session)throw Error('Zaloguj się ponownie.');
+ if(session.expires-Date.now()>60000)return session.access_token;
+ if(!refreshPromise){const old=session,epoch=sessionEpoch;const pending=request('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:{refresh_token:old.refresh_token}}).then(s=>{if(sessionEpoch!==epoch||session!==old)throw Error('Sesja zakończona.');setSession(s);return session.access_token}).catch(e=>{if(session===old&&sessionEpoch===epoch&&[400,401,403].includes(e.status))showAuth();throw e}).finally(()=>{if(refreshPromise===pending)refreshPromise=null});refreshPromise=pending}
+ return refreshPromise
+}
+async function api(path,opts={}){const epoch=sessionEpoch;const token=await access();if(epoch!==sessionEpoch)throw Error('Sesja zakończona.');try{const result=await request('/rest/v1/'+path,{...opts,token});if(epoch!==sessionEpoch)throw Error('Sesja zakończona.');return result}catch(e){if(epoch===sessionEpoch&&e.status===401)showAuth();throw e}}
 
 async function checkMember(){
  const uid=session?.user?.id;if(!uid)throw Error('Brak identyfikatora konta.');
@@ -24,7 +29,7 @@ async function checkMember(){
 }
 async function roster(){if(!live){me=demoMember;members=[demoMember];return}await checkMember();const rows=await api('family_members?select=user_id,display_name,active&active=eq.true&order=display_name.asc,user_id.asc');members=rows||[]}
 function demoData(){try{const a=JSON.parse(localStorage.getItem(localKey)||'[]');return Array.isArray(a)?a:[]}catch{return []}}
-function mineMatch(t){return t.assigned_to===me?.user_id||(!t.assigned_to&&(!t.assignee||t.assignee==='Wszyscy'||t.assignee===me?.display_name))}
+function mineMatch(t){return Boolean(me&&(t.assigned_to===me.user_id||(!t.assigned_to&&(!t.assignee?.trim()||t.assignee==='Wszyscy'||t.assignee===me.display_name))))}
 function sortTasks(a,b){return a.day.localeCompare(b.day)||Number(a.done)-Number(b.done)||(a.time||'99').localeCompare(b.time||'99')||String(a.id).localeCompare(String(b.id))}
 async function allRows(params){
  const rows=[];for(let offset=0;;offset+=500){const q=new URLSearchParams(params);q.set('limit','500');q.set('offset',String(offset));q.set('order','day.asc,time.asc.nullslast,id.asc');const batch=await api('family_tasks?'+q);if(!Array.isArray(batch))throw Error('Nie udało się odczytać zadań.');rows.push(...batch);if(batch.length<500)return rows;if(offset>=20000)throw Error('Za dużo zadań. Ogranicz zakres.')}
@@ -40,7 +45,7 @@ function currentPage(){return page==='mine'?'pageMine':page==='calendar'?'pageCa
 function switchPage(next,fetchData=true){
  page=next;for(const id of ['pageMine','pageCalendar','pageAdd','pageSettings'])$(id).hidden=id!==currentPage();
  for(const b of document.querySelectorAll('[data-page]')){if(b.dataset.page===next)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}
- if(next==='calendar')renderCalendar();if(next==='settings')renderSettings();if(next==='mine')renderMine();
+ if(next==='calendar'){if(monthLoaded!==dateKey(month))monthTasks=[];renderCalendar();}if(next==='settings')renderSettings();if(next==='mine')renderMine();
  window.scrollTo(0,0);if(fetchData)load()
 }
 function renderSettings(){
@@ -49,9 +54,9 @@ function renderSettings(){
 }
 function empty(text){const p=document.createElement('p');p.className='emptymsg';p.textContent=text;return p}
 function person(t){if(t.assigned_to)return members.find(m=>m.user_id===t.assigned_to)?.display_name||t.assignee||'Nieaktywny członek';return t.assignee||'Wszyscy'}
-function canReassign(t){return !live||Boolean(me?.is_admin||t.created_by===me?.user_id)}
-function canEdit(t){return canReassign(t)||t.assigned_to===me?.user_id}
-function canComplete(t){return canEdit(t)||(!t.assigned_to&&(!t.assignee?.trim()||t.assignee==='Wszyscy'))}
+function canReassign(t){return !live||Boolean(me&&(me.is_admin||t.created_by===me.user_id))}
+function canEdit(t){return canReassign(t)||Boolean(me&&t.assigned_to===me.user_id)}
+function canComplete(t){return canEdit(t)||Boolean(me&&!t.assigned_to&&(!t.assignee?.trim()||t.assignee==='Wszyscy'))}
 function taskNode(t,showPerson=true){
  const el=$('taskTemplate').content.firstElementChild.cloneNode(true);el.classList.toggle('done',!!t.done);el.querySelector('.tasktitle').textContent=t.title;const note=el.querySelector('.notes');note.textContent=t.notes||'';note.hidden=!t.notes;
  el.querySelector('.meta').textContent=[t.time?.slice(0,5),t.category,showPerson?person(t):(!t.assigned_to?'Wspólne':null)].filter(Boolean).join(' · ');
@@ -60,7 +65,7 @@ function taskNode(t,showPerson=true){
 }
 function groupLabel(d){return d===today()?'Dzisiaj':d<today()?'Zaległe · '+shortFmt.format(parseDate(d)):dayFmt.format(parseDate(d))}
 function renderMine(){
- const box=$('mineList');if(!mineTasks.length){box.replaceChildren(empty(loaded?'Brak zadań.':'Wczytywanie…'));return}
+ const box=$('mineList');if(!mineTasks.length){box.replaceChildren(empty(mineLoaded?'Nie masz żadnych zadań.':'Wczytywanie zadań…'));return}
  const groups=new Map();for(const t of mineTasks){if(!groups.has(t.day))groups.set(t.day,[]);groups.get(t.day).push(t)}
  const nodes=[];for(const [d,ts] of groups){const section=document.createElement('section');section.className='task-group';const head=document.createElement('div');head.className='group-header';const h=document.createElement('h2');h.textContent=groupLabel(d);const all=document.createElement('button');all.className='quiet';all.type='button';const done=ts.every(t=>t.done);all.textContent=done?'Odznacz wszystkie':'Zaznacz wszystkie';all.disabled=busy;all.onclick=()=>bulk(ts);head.append(h,all);section.append(head,...ts.map(t=>taskNode(t,false)));nodes.push(section)}box.replaceChildren(...nodes)
 }
@@ -75,25 +80,25 @@ function renderCalendar(){
 }
 function renderDay(){
  $('dayTitle').textContent=dayFmt.format(parseDate(selectedDay));const list=monthTasks.filter(t=>t.day===selectedDay).sort(sortTasks);
- $('dayCount').textContent=list.length?list.filter(t=>t.done).length+' z '+list.length+' wykonanych':'Brak zadań';
+ const ready=monthLoaded===dateKey(month);$('dayCount').textContent=!ready?'Wczytywanie…':list.length?list.filter(t=>t.done).length+' z '+list.length+' wykonanych':'Brak zadań';
  const permitted=list.filter(canComplete);$('dayAll').disabled=busy||!permitted.length;$('dayAll').textContent=permitted.length&&permitted.every(t=>t.done)?'Odznacz dostępne':'Zaznacz dostępne';
- const groups=new Map();for(const t of list){const key=t.assigned_to||'shared:'+person(t);if(!groups.has(key))groups.set(key,{name:person(t),tasks:[]});groups.get(key).tasks.push(t)}const sections=[...groups.values()].map(g=>{const box=document.createElement('section');box.className='person-group';const head=document.createElement('h2');head.className='person-heading';const avatar=document.createElement('span');avatar.className='member-initial';avatar.textContent=initials(g.name);const name=document.createElement('span');name.textContent=g.name;head.append(avatar,name);box.append(head,...g.tasks.map(t=>taskNode(t,false)));return box});$('familyList').replaceChildren(...(sections.length?sections:[empty('Brak zadań rodziny na ten dzień.')]))
+ const groups=new Map();for(const t of list){const key=t.assigned_to||'shared:'+person(t);if(!groups.has(key))groups.set(key,{name:person(t),tasks:[]});groups.get(key).tasks.push(t)}const sections=[...groups.values()].map(g=>{const box=document.createElement('section');box.className='person-group';const head=document.createElement('h2');head.className='person-heading';const avatar=document.createElement('span');avatar.className='member-initial';avatar.textContent=initials(g.name);const name=document.createElement('span');name.textContent=g.name;head.append(avatar,name);box.append(head,...g.tasks.map(t=>taskNode(t,false)));return box});$('familyList').replaceChildren(...(sections.length?sections:[empty(ready?'Brak zadań rodziny na ten dzień.':'Wczytywanie zadań…')]))
 }
 async function load(){
  if(live&&!session)return;const seq=++loading,which=page,m=new Date(month);
  try{await roster();if(seq!==loading)return;renderSettings();
- if(which==='mine'){const data=await readMine();if(seq!==loading||page!==which)return;const changed=JSON.stringify(data)!==JSON.stringify(mineTasks);mineTasks=data;if(changed||!loaded||!$('mineList').children.length)renderMine();$('mineStatus').textContent=''}
- if(which==='calendar'){const data=await readMonth(m);if(seq!==loading||page!==which)return;monthTasks=data;renderCalendar();$('calendarStatus').textContent=''}
- if(which==='add'&&recipientSignature!==rosterSignature())renderRecipients();
+ if(which==='mine'){const data=await readMine();if(seq!==loading||page!==which)return;const changed=JSON.stringify(data)!==JSON.stringify(mineTasks)||!mineLoaded;mineLoaded=true;mineTasks=data;if(changed||!$('mineList').children.length)renderMine();$('mineStatus').textContent=''}
+ if(which==='calendar'){const data=await readMonth(m);if(seq!==loading||page!==which)return;const changed=monthLoaded!==dateKey(m)||JSON.stringify(monthTasks)!==JSON.stringify(data);monthLoaded=dateKey(m);monthTasks=data;if(changed)renderCalendar();$('calendarStatus').textContent='';$('dayLoadStatus').textContent=''}
+ if(which==='add'&&recipientSignature!==rosterSignature())renderRecipients();notice();
  if(!loaded){loaded=true;if(which==='mine')renderMine()}
- }catch(e){if(seq!==loading)return;notice(e.message);if(which==='mine')$('mineStatus').textContent='Nie udało się pobrać zadań.';if(which==='calendar')$('calendarStatus').textContent='Nie udało się pobrać kalendarza.'}
+ }catch(e){if(seq!==loading)return;notice(e.message);if(which==='mine')$('mineStatus').textContent='Nie udało się pobrać zadań.';if(which==='calendar'){$('calendarStatus').textContent='Nie udało się pobrać kalendarza.';$('dayLoadStatus').textContent='Nie udało się pobrać zadań.'}}
 }
 function bulk(list){list=list.filter(canComplete);if(!list.length||busy)return;const done=!list.every(t=>t.done);if(confirm((done?'Oznaczyć jako wykonane':'Odznaczyć')+' wszystkie zadania z tej listy?'))mutate('patch',list.map(t=>t.id),{done})}
 async function mutate(kind,ids,payload){
  if(busy)return false;busy=true;loading++;notice();if(page==='mine')renderMine();if(page==='calendar')renderCalendar();
  try{if(live){if(kind==='create')await api('family_tasks',{method:'POST',body:payload,prefer:'return=minimal'});else{for(let i=0;i<ids.length;i+=100){const part=ids.slice(i,i+100),path='family_tasks?id=in.('+part.map(encodeURIComponent).join(',')+')';const result=await api(path,{method:kind==='patch'?'PATCH':'DELETE',body:kind==='patch'?payload:undefined,prefer:'return=representation'});if(!Array.isArray(result)||result.length!==part.length)throw Error('Nie wszystkie zadania zostały zmienione.')}}}else{let data=demoData();if(kind==='create')data.push(...payload.map(x=>({...x,id:crypto.randomUUID(),done:false,created_at:new Date().toISOString()})));else if(kind==='patch')data=data.map(t=>ids.includes(t.id)?{...t,...payload}:t);else data=data.filter(t=>!ids.includes(t.id));localStorage.setItem(localKey,JSON.stringify(data))}
  await load();return true
- }catch(e){notice(e.message);await load();return false}finally{busy=false;if(page==='mine')renderMine();if(page==='calendar')renderCalendar()}
+ }catch(e){const message=e.message;await load();notice(message);return false}finally{busy=false;if(page==='mine')renderMine();if(page==='calendar')renderCalendar()}
 }
 
 function initials(name){return String(name||'?').trim().split(/\s+/).slice(0,2).map(s=>Array.from(s)[0]||'').join('').toLocaleUpperCase('pl-PL')||'?'}
@@ -104,7 +109,7 @@ function recipientSummary(){
 }
 function renderRecipients(values){
  const previous=values||chosenRecipients(),valid=new Set([...members.map(m=>m.user_id),'shared']);
- const selected=previous.filter(id=>valid.has(id));if(!selected.length&&me&&valid.has(me.user_id))selected.push(me.user_id);
+ const selected=previous.filter(id=>valid.has(id));if(!selected.length&&!previous.length&&me&&valid.has(me.user_id))selected.push(me.user_id);
  if(editTask)recipientMulti=false;if(selected.length>1)recipientMulti=true;
  $('multiRecipient').hidden=Boolean(editTask)||members.length<2;$('multiRecipient').setAttribute('aria-pressed',String(recipientMulti));$('multiRecipient').textContent=recipientMulti?'Wybierz jedną':'Wybierz kilka';
  $('rosterEmpty').hidden=!live||members.length>1;
@@ -139,18 +144,18 @@ $('taskForm').onsubmit=async e=>{
  const ok=await mutate(editing?'patch':'create',editing?[editing.id]:[],payload);$('save').disabled=false;$('save').textContent=editing?'Zapisz zmiany':'Dodaj zadanie';
  if(ok&&(!live||session)){if(editing){resetForm();switchPage(origin)}else{const who=recipientIds.includes('shared')?'wszystkich':recipientIds.map(id=>members.find(m=>m.user_id===id)?.display_name||'').filter(Boolean).join(', ');resetForm(days[0],recipientIds[0]);$('formMessage').classList.add('saved');$('formMessage').textContent='Dodano dla: '+who+(payload.length>1?' · '+payload.length+' zadań':'');}}else if(!ok)error('Nie udało się zapisać. Spróbuj ponownie.')
 };
-for(const b of document.querySelectorAll('[data-page]'))b.onclick=()=>{if(busy)return;const next=b.dataset.page;if(next===page)return;if(next==='add'){openAdd();return}if(next==='calendar'){selectedDay=null;month=monthStart(new Date())}switchPage(next)};
-$('prevMonth').onclick=()=>{month=changeMonth(month,-1);monthTasks=[];renderCalendar();load()};
-$('nextMonth').onclick=()=>{month=changeMonth(month,1);monthTasks=[];renderCalendar();load()};
-$('calendarToday').onclick=()=>{month=monthStart(new Date());selectedDay=today();monthTasks=[];renderCalendar();load()};
+for(const b of document.querySelectorAll('[data-page]'))b.onclick=()=>{if(busy)return;const next=b.dataset.page;if(next===page){if(next==='calendar'&&selectedDay){selectedDay=null;renderCalendar()}return;}if(next==='add'){openAdd();return}if(next==='calendar'){selectedDay=null;month=monthStart(new Date())}switchPage(next)};
+$('prevMonth').onclick=()=>{month=changeMonth(month,-1);monthTasks=[];monthLoaded='';renderCalendar();load()};
+$('nextMonth').onclick=()=>{month=changeMonth(month,1);monthTasks=[];monthLoaded='';renderCalendar();load()};
+$('calendarToday').onclick=()=>{month=monthStart(new Date());selectedDay=today();monthTasks=[];monthLoaded='';renderCalendar();load()};
 $('backMonth').onclick=()=>{selectedDay=null;renderCalendar();window.scrollTo(0,0)};
 $('dayAll').onclick=()=>bulk(monthTasks.filter(t=>t.day===selectedDay));
-$('dayAdd').onclick=()=>openAdd(selectedDay);
+$('dayAdd').onclick=()=>openAdd(selectedDay);$('retryLoad').onclick=()=>load();
 $('emailForm').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;loginEmail=$('email').value.trim();notice();try{await request('/auth/v1/otp?redirect_to='+encodeURIComponent(location.origin+location.pathname.replace(/index\.html$/,'')),{method:'POST',body:{email:loginEmail,create_user:false}});$('otpForm').hidden=false;notice('Sprawdź skrzynkę. Jeżeli konto jest dostępne, otrzymasz wiadomość z linkiem lub kodem.')}catch{notice('Nie udało się wysłać wiadomości. Odczekaj minutę i spróbuj ponownie.')}finally{button.disabled=false}};
 $('otpForm').onsubmit=async e=>{e.preventDefault();const button=e.target.querySelector('button');button.disabled=true;notice();try{const s=await request('/auth/v1/verify',{method:'POST',body:{email:loginEmail,token:$('otp').value.trim(),type:'email'}});setSession(s);await checkMember();$('otp').value='';showPlanner();await load()}catch(e){showAuth();notice(e.message)}finally{button.disabled=false}};
-$('logout').onclick=async()=>{const token=session?.access_token;showAuth();$('otpForm').hidden=true;$('emailForm').reset();$('otpForm').reset();notice();if(token)try{await request('/auth/v1/logout?scope=local',{method:'POST',token})}catch{notice('Wylogowano lokalnie. Nie udało się zakończyć sesji na serwerze.')}};
+$('logout').onclick=async()=>{let token=session?.access_token;try{if(session)token=await access()}catch{}showAuth();$('otpForm').hidden=true;$('emailForm').reset();$('otpForm').reset();notice();if(token)try{await request('/auth/v1/logout?scope=local',{method:'POST',token})}catch{notice('Wylogowano lokalnie. Nie udało się zakończyć sesji na serwerze.')}};
 async function handleLink(){const fragment=new URLSearchParams(location.hash.slice(1));const query=new URLSearchParams(location.search);const type=fragment.get('type')||query.get('type');const token=fragment.get('access_token'),refresh=fragment.get('refresh_token'),hash=query.get('token_hash');if(!token&&!refresh&&!hash&&!fragment.has('error')&&!query.has('error'))return;history.replaceState(null,'',location.pathname);if(fragment.has('error')||query.has('error')){notice('Link jest nieważny lub wygasł. Poproś o nowy.');return}if(!['magiclink','email','invite'].includes(type)){notice('Nieobsługiwany typ linku. Poproś o link do logowania.');return}try{if(hash){const s=await request('/auth/v1/verify',{method:'POST',body:{token_hash:hash,type:type==='magiclink'?'email':type}});setSession(s)}else{if(!token||!refresh)throw Error('Niekompletny link logowania.');const user=await request('/auth/v1/user',{token});setSession({access_token:token,refresh_token:refresh,expires_in:Math.min(Number(fragment.get('expires_in'))||3600,3600),user})}await checkMember();showPlanner();await load()}catch(e){showAuth();notice(e.message)}}
 
 async function startAuth(){showAuth();await handleLink()}
-if(live){startAuth();setInterval(()=>{if(session&&!busy&&!document.hidden&&page!=='add')load()},15000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&session&&!busy&&page!=='add')load()})}else{roster().then(()=>{showPlanner();load()});window.addEventListener('storage',e=>{if(e.key===localKey)load()})}
+if(live){startAuth();setInterval(()=>{if(session&&!busy&&!document.hidden)load()},15000);document.addEventListener('visibilitychange',()=>{if(!document.hidden&&session&&!busy)load()})}else{roster().then(()=>{showPlanner();load()});window.addEventListener('storage',e=>{if(e.key===localKey)load()})}
 if('serviceWorker'in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
